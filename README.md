@@ -217,6 +217,7 @@ and in `FEATURES_PLAN.md`. The ones worth knowing on the first run:
 | `Alt+←` `Alt+→` | back and forward through the pane's visited directories |
 | `Alt+↓` | the list of directories this pane has been in |
 | `Alt+F11` `Alt+F12` | edit the left / right path bar |
+| ▾ on the path bar | the small button at the right end of each pane's path bar opens the same list of mounted drives and favorites as `Alt+F1`/`Alt+F2`; picking one opens it in that pane |
 | `Ctrl+←` `Ctrl+→` | open the directory under the cursor in the other pane |
 | `Alt+F1` `Alt+F2` | the volumes popup, read from `/proc/mounts` (drive letters on Windows). It opens on the pane's own drive; the arrows, `Home`/`End` and `PgUp`/`PgDn` move, `Enter` opens, `Esc` closes. A letter jumps to the drive it names - on Windows it opens it, as in TC - and the other `Alt+F1`/`F2` turns the popup to the other pane. Under the drives it lists your **favorites**: `Ins` in the popup (or `Alt+D` in a pane) adds the pane's folder, `Del` or the row's **remove** button takes one out. They are the hotlist (`Shift+F9`), kept in the settings folder |
 | `Shift+Tab` | toggle the split tree panel |

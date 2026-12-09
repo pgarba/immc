@@ -7977,6 +7977,46 @@ static void volumes_pick(AppPanes* app, const StringList& mnt, int i) {
     app->volumes_cursor = -1;
 }
 
+// The small dropdown at the right end of a pane's path bar: the mounted drives and
+// the favorites - the same list Alt+F1/F2 opens - in a popup instead of a window.
+// Picking one navigates the pane to it, the way volumes_pick does, so a mount that
+// went away says so on the status line rather than opening nowhere.
+static void drives_popup_pick(AppPanes* app, int pane_idx, const char* path) {
+    Pane& pane = pane_idx == 0 ? app->left : app->right;
+    DIR* probe = opendir(path);
+    if (probe) {
+        closedir(probe);
+        navigate_to(app, &pane, path);
+        app->left_focus = pane_idx == 0;
+    } else {
+        snprintf(app->status_msg, sizeof(app->status_msg), "Cannot open %s", path);
+    }
+    ImGui::CloseCurrentPopup();
+}
+
+static void render_path_drives_popup(AppPanes* app, int pane_idx, const char* popup_id) {
+    if (!ImGui::BeginPopup(popup_id)) return;
+    StringList mnt, label;
+    list_mounts(&mnt, &label);
+    if (mnt.empty()) ImGui::TextDisabled("(no mounted drives found)");
+    for (int i = 0; i < (int)mnt.size(); i++) {
+        ImGui::PushID(i);
+        if (ImGui::Selectable(label[i].c_str())) drives_popup_pick(app, pane_idx, mnt[i].c_str());
+        ImGui::PopID();
+    }
+    if (!app->hotlist.empty()) {
+        ImGui::Separator();
+        ImGui::TextDisabled("Favorites");
+        for (size_t i = 0; i < app->hotlist.size(); i++) {
+            ImGui::PushID((int)i + 1000);
+            if (ImGui::Selectable(app->hotlist[i].c_str()))
+                drives_popup_pick(app, pane_idx, app->hotlist[i].c_str());
+            ImGui::PopID();
+        }
+    }
+    ImGui::EndPopup();
+}
+
 // Where the cursor starts: on the drive the pane is on now - the mount whose path is
 // the longest prefix of the pane's directory - so Enter alone changes nothing and
 // one arrow press is the drive next to it.
@@ -10334,7 +10374,11 @@ void app_panes_render(AppPanes* app) {
     ImGui::PushStyleColor(ImGuiCol_FrameBgActive, l_bg);
     ImGui::PushStyleColor(ImGuiCol_Text, l_text);
     ImGui::PushStyleColor(ImGuiCol_TextSelectedBg, ImVec4(1.0f, 1.0f, 1.0f, 0.3f));
-    ImGui::SetNextItemWidth(-FLT_MIN);
+    // Room for the drives dropdown at the right end of the bar: the field takes
+    // what is left after the square button and the spacing before it.
+    const float l_btn_w = ImGui::GetFrameHeight();
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - l_btn_w -
+                            ImGui::GetStyle().ItemInnerSpacing.x);
     if (left.path_focus_request) claim_focus(app);
     ImGui::InputText("##leftpath", left.path_edit, sizeof(left.path_edit));
     left.path_edit_active = ImGui::IsItemActive();
@@ -10345,7 +10389,12 @@ void app_panes_render(AppPanes* app) {
     } else if (app->active_path_pane == 0) {
         app->active_path_pane = -1;
     }
+    // Drawn inside the title colours so the button reads as part of the bar, and
+    // on the SameLine the field just took.
+    ImGui::SameLine();
+    if (ImGui::ArrowButton("##leftdrives", ImGuiDir_Down)) ImGui::OpenPopup("leftdrives");
     ImGui::PopStyleColor(5);
+    render_path_drives_popup(app, 0, "leftdrives");
     ImGui::Separator();
 
     render_filter_row(app, left, "lfilter");
@@ -10375,7 +10424,9 @@ void app_panes_render(AppPanes* app) {
     ImGui::PushStyleColor(ImGuiCol_FrameBgActive, r_bg);
     ImGui::PushStyleColor(ImGuiCol_Text, r_text);
     ImGui::PushStyleColor(ImGuiCol_TextSelectedBg, ImVec4(1.0f, 1.0f, 1.0f, 0.3f));
-    ImGui::SetNextItemWidth(-FLT_MIN);
+    const float r_btn_w = ImGui::GetFrameHeight();
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - r_btn_w -
+                            ImGui::GetStyle().ItemInnerSpacing.x);
     if (right.path_focus_request) claim_focus(app);
     ImGui::InputText("##rightpath", right.path_edit, sizeof(right.path_edit));
     right.path_edit_active = ImGui::IsItemActive();
@@ -10386,7 +10437,10 @@ void app_panes_render(AppPanes* app) {
     } else if (app->active_path_pane == 1) {
         app->active_path_pane = -1;
     }
+    ImGui::SameLine();
+    if (ImGui::ArrowButton("##rightdrives", ImGuiDir_Down)) ImGui::OpenPopup("rightdrives");
     ImGui::PopStyleColor(5);
+    render_path_drives_popup(app, 1, "rightdrives");
     ImGui::Separator();
 
     render_filter_row(app, right, "rfilter");
