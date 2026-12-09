@@ -69,7 +69,8 @@ def mlst_facts(st):
 
 
 class Session:
-    def __init__(self, ctl, root, user, password, tls_ctx, no_rest=False, no_size=False):
+    def __init__(self, ctl, root, user, password, tls_ctx, no_rest=False, no_size=False,
+                 refuse_mkd=False):
         self.ctl = ctl
         self.buf = b""
         self.root = os.path.realpath(root)
@@ -90,6 +91,9 @@ class Session:
         # at all: it has no number to check a resumed transfer against. --no-size is
         # that server.
         self.no_size = no_size
+        # A server that builds the folder and then refuses the MKD anyway: the
+        # folder lands, the reply says no. --refuse-mkd is that server.
+        self.refuse_mkd = refuse_mkd
         self.resume = 0
 
     # --- control channel ---------------------------------------------------
@@ -320,7 +324,10 @@ class Session:
                 self.reply(550, "Already there")
             else:
                 os.makedirs(path)
-                self.reply(257, f'"{self.virt(path)}" created')
+                if self.refuse_mkd:
+                    self.reply(550, "Cannot make the directory")
+                else:
+                    self.reply(257, f'"{self.virt(path)}" created')
         elif cmd == "RMD":
             path = self.real(arg)
             try:
@@ -494,6 +501,8 @@ def main():
                     help="answer REST with 502, the way a server that disables it does")
     ap.add_argument("--no-size", action="store_true",
                     help="answer SIZE with 550, the way a server that cannot report a size does")
+    ap.add_argument("--refuse-mkd", action="store_true",
+                    help="create the folder, then answer MKD with 550, the way a server whose reply formatting fails does")
     args = ap.parse_args()
 
     root = os.path.realpath(args.root)
@@ -516,7 +525,7 @@ def main():
     def session(ctl):
         try:
             Session(ctl, root, args.user, args.password, tls_ctx, args.no_rest,
-                    args.no_size).serve()
+                    args.no_size, args.refuse_mkd).serve()
         except (OSError, ssl.SSLError):
             pass
         finally:

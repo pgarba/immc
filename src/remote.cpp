@@ -1847,7 +1847,24 @@ static bool ftp_mkdir(const NetSite& site, const std::string& rpath, std::string
     if (base.empty()) { if (err) *err = "no name to create"; return false; }
     // Over SSH libcurl translates the same MKD quote command into a mkdir; it
     // is not an FTP-only trick, so there is only one path here.
-    return quote_cmds(site, parent, { "MKD " + base }, err);
+    //
+    // A name that is already a folder gets the answer the local mkdir gives -
+    // a failure with a reason - instead of the server's bare 550, which
+    // arrives as "the quote failed" and says nothing about what happened.
+    FileEntry me;
+    std::string serr;
+    if (ftp_stat(site, rpath, &me, &serr) && S_ISDIR(me.mode)) {
+        if (err) *err = base + " is already a folder";
+        return false;
+    }
+    if (quote_cmds(site, parent, { "MKD " + base }, err)) return true;
+    // Some servers build the folder and then answer the MKD with a refusal -
+    // a 257 they cannot format, an "already there" they send after the create -
+    // and libcurl reports that refusal as the quote's failure even though the
+    // folder landed. The MKD can leave only one thing behind, the folder, so
+    // ask the server whether it is there before calling the create a failure.
+    if (ftp_stat(site, rpath, &me, &serr) && S_ISDIR(me.mode)) return true;
+    return false;
 }
 
 static bool ftp_remove(const NetSite& site, const std::string& rpath, bool is_dir, std::string* err) {

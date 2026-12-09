@@ -1376,6 +1376,23 @@ static void test_ftp_resume_refused(FtpFixture& fx, const char* mode) {
     sh("rm -rf " + q(out));
 }
 
+// A server that builds the folder and then refuses the MKD anyway - a reply it
+// cannot format, an "already there" it sends after the create - must not turn a
+// create that landed into a failure: the folder is the only thing the MKD can
+// leave behind, so asking the server whether it is there is the answer.
+static void test_ftp_mkd_refused(FtpFixture& fx) {
+    NetSite site = fixture_site(fx);
+    std::string err;
+    CHECK(net_mkdir(site, "/refused", &err));
+    FileEntry e{};
+    CHECK(net_stat(site, "/refused", &e, &err) && S_ISDIR(e.mode));
+    // The same name again: already a folder, and answered with a reason rather
+    // than the server's bare refusal, which says nothing about what happened.
+    CHECK(!net_mkdir(site, "/refused", &err));
+    CHECK(err.find("already") != std::string::npos);
+    sh("rm -rf " + q(fx.root + "/refused"));
+}
+
 static void test_ftp_concurrent(FtpFixture& fx) {
     NetSite site = fixture_site(fx);
     const int kThreads = 3;
@@ -1921,6 +1938,16 @@ int main(void) {
         fx_nosize.stop();
     } else {
         printf("the no-SIZE ftp server did not start: that check is skipped\n");
+    }
+
+    // A server that builds the folder and then refuses the MKD anyway: the
+    // refusal must not hide a create that landed.
+    FtpFixture fx_refuse;
+    if (fx_refuse.start(root, false, "--refuse-mkd")) {
+        test_ftp_mkd_refused(fx_refuse);
+        fx_refuse.stop();
+    } else {
+        printf("the refuse-MKD ftp server did not start: that check is skipped\n");
     }
 
     // TLS needs a certificate, and generating one needs openssl. Without it the
