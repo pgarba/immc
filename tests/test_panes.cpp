@@ -217,6 +217,123 @@ static void test_refresh_clears_filter(Pane& p) {
     refresh_pane(&p, parent);
 }
 
+// The reported bug: with the cursor on a subdirectory, Enter into it and then
+// Backspace out of it lands on the ".." row instead of back on the subdirectory.
+// The selection memory is saved on the way in and must be restored on the way out.
+static void test_go_up_restores_selection(AppPanes* app) {
+    std::string dir = test_mkdtemp("mc-up-sel");
+    mkdir((dir + "/keys").c_str(), 0755);
+    touch_file(dir + "/keys", "a.txt");
+    touch_file(dir, "b.txt");
+
+    Pane& p = app->left;
+    app->left_focus = true;
+    navigate_to(app, &p, dir.c_str());
+
+    int keys_idx = idx_of(p, "keys");
+    CHECK(keys_idx > 0);
+    p.selected = keys_idx;
+
+    // Enter into keys: the memory for the parent directory must record "keys".
+    activate_entry(app, p, p.selected);
+    CHECK(strcmp(p.entries[0]->name, "..") == 0);
+    bool found_mem = false;
+    for (int i = 0; i < p.sel_mem_count; i++)
+        if (!strcmp(p.sel_memory[i].dir, dir.c_str()) && !strcmp(p.sel_memory[i].name, "keys"))
+            found_mem = true;
+    CHECK(found_mem);
+
+    // Backspace out: the cursor must be back on "keys", not on "..".
+    go_up(app, p);
+    CHECK(!strcmp(p.entries[p.selected]->name, "keys"));
+
+    // The same through the real key handler, which is how it happens in use:
+    // arrow onto keys, Enter into it, Backspace out again.
+    navigate_to(app, &p, dir.c_str());
+    p.selected = 0;
+    while (p.selected < p.entry_count && strcmp(p.entries[p.selected]->name, "keys") != 0)
+        app_panes_handle_key(app, SDLK_DOWN, SDL_KMOD_NONE);
+    CHECK(p.selected > 0 && !strcmp(p.entries[p.selected]->name, "keys"));
+    app_panes_handle_key(app, SDLK_RETURN, SDL_KMOD_NONE);
+    CHECK(!strcmp(p.entries[0]->name, ".."));          // inside keys, on the way back
+    app_panes_handle_key(app, SDLK_BACKSPACE, SDL_KMOD_NONE);
+    CHECK(!strcmp(p.entries[p.selected]->name, "keys"));
+
+    sh("rm -rf '" + dir + "'");
+}
+
+// The viewer's Ctrl+F find: the pattern walks the matches with F3 / Shift+F3,
+// wraps around, and is case-insensitive. The helper is file-static in panes.cpp,
+// which this TU includes, so it can be checked directly.
+static void test_viewer_find(AppPanes* app) {
+    std::string dir = test_mkdtemp("mc-view-find");
+    {
+        FILE* f = fopen((dir + "/note.txt").c_str(), "wb");
+        fputs("alpha\nbeta\ngamma\nAlpha again\ndelta\n", f);
+        fclose(f);
+    }
+
+    // open_viewer is file-static; the public way in is through a key, but the
+    // buffer and state are what matter here. Fill it as open_viewer would.
+    snprintf(viewer_buf, sizeof(viewer_buf), "%s",
+             "alpha\nbeta\ngamma\nAlpha again\ndelta\n");
+    app->viewer_open = true;
+
+    // Case-insensitive, from the top: "alpha" matches at 0 even though the text
+    // also has "Alpha" later.
+    CHECK(viewer_find_from(viewer_buf, "alpha", 0, false) == 0);
+    // Walking on finds the next one past the first match (byte 17).
+    CHECK(viewer_find_from(viewer_buf, "alpha", 5, false) == 17);
+    // With wrap it goes back around to the top.
+    CHECK(viewer_find_from(viewer_buf, "alpha", 20, true) == 0);
+    // No match says so.
+    CHECK(viewer_find_from(viewer_buf, "zzz", 0, true) == -1);
+    // An empty pattern finds nothing rather than matching everywhere.
+    CHECK(viewer_find_from(viewer_buf, "", 0, true) == -1);
+
+    // Ctrl+F opens the bar through the real key handler, and Esc closes it again
+    // without closing the viewer.
+    app_panes_handle_key(app, SDLK_F, SDL_KMOD_CTRL);
+    CHECK(app->viewer_find_open);
+    snprintf(app->viewer_find, sizeof(app->viewer_find), "%s", "gamma");
+    app_panes_handle_key(app, SDLK_F3, SDL_KMOD_NONE);
+    CHECK(app->viewer_find_pos == 11);   // "gamma" starts at byte 11
+    // F3 again walks past the end: only one match, so wrap finds nothing more.
+    app_panes_handle_key(app, SDLK_F3, SDL_KMOD_NONE);
+    CHECK(app->viewer_find_pos == 11);
+    // Shift+F3 steps back from it; there is no earlier "gamma", so it stays.
+    app_panes_handle_key(app, SDLK_F3, SDL_KMOD_SHIFT);
+    CHECK(app->viewer_find_pos == 11);
+    // With a pattern that has two matches ("alpha": bytes 0 and 17) the walk
+    // goes both ways: from the top forward to 17, then back to 0. Changing the
+    // pattern starts the walk over - the old position is cleared with it.
+    snprintf(app->viewer_find, sizeof(app->viewer_find), "%s", "alpha");
+    app->viewer_find_pos = -1;
+    app_panes_handle_key(app, SDLK_F3, SDL_KMOD_NONE);
+    CHECK(app->viewer_find_pos == 0);
+    app_panes_handle_key(app, SDLK_F3, SDL_KMOD_NONE);
+    CHECK(app->viewer_find_pos == 17);
+    // Shift+F3 steps back one match: from byte 17 to byte 0.
+    app_panes_handle_key(app, SDLK_F3, SDL_KMOD_SHIFT);
+    CHECK(app->viewer_find_pos == 0);
+    // Esc hides the bar but keeps the viewer and the pattern; F3 repeats the last
+    // search from where it left off - TC's viewer behaviour.
+    app_panes_handle_key(app, SDLK_ESCAPE, SDL_KMOD_NONE);
+    CHECK(!app->viewer_find_open && app->viewer_open);
+    app_panes_handle_key(app, SDLK_F3, SDL_KMOD_NONE);
+    CHECK(app->viewer_find_pos == 17);
+    // With the bar closed and no pattern yet, Enter still closes the viewer.
+    app->viewer_find[0] = '\0';
+    app_panes_handle_key(app, SDLK_RETURN, SDL_KMOD_NONE);
+    CHECK(!app->viewer_open);
+
+    // Esc with the bar closed closes the viewer.
+    app_panes_handle_key(app, SDLK_ESCAPE, SDL_KMOD_NONE);
+    CHECK(!app->viewer_open);
+
+    sh("rm -rf '" + dir + "'");
+}
+
 static void test_tabs(Pane& p, const char* root) {
     refresh_pane(&p, root);
     p.tab_count = 1; p.tab_active = 0;
@@ -7113,6 +7230,8 @@ int main() {
     test_properties_permissions(&app, root);
     test_tab_bar_click(&app, root);
     test_path_normalization(&app, p, root);
+    test_go_up_restores_selection(&app);
+    test_viewer_find(&app);
     test_preview_codepage(&app, root);
     test_f4_terminal_and_binary(&app, root);
     sh("rm -rf '" + root + "'");

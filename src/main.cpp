@@ -326,6 +326,27 @@ int main(int argc, char** argv)
                     continue;
                 }
 
+                // The viewer's text holds the keyboard after a click into it:
+                // Ctrl+C copies the marked text, Ctrl+A marks all, and the arrows
+                // move the caret - the same deal as the console's transcript. Esc
+                // still closes the find bar or the viewer, which only the pane
+                // handler knows how to do.
+                if (panes->viewer_open && panes->viewer_text_active) {
+                    if (k == SDLK_ESCAPE) app_panes_handle_key(panes, k, m);
+                    else ImGui_ImplSDL3_ProcessEvent(&event);
+                    continue;
+                }
+
+                // The viewer's find field holds the keyboard once Ctrl+F opened it:
+                // typing belongs to the pattern, Enter finds the next match, and
+                // Esc closes the bar. Everything else stays with ImGui.
+                if (panes->viewer_open && panes->viewer_find_focus) {
+                    if (k == SDLK_ESCAPE || k == SDLK_RETURN || k == SDLK_KP_ENTER)
+                        app_panes_handle_key(panes, k, m);
+                    else ImGui_ImplSDL3_ProcessEvent(&event);
+                    continue;
+                }
+
                 // Navigation / function / shortcut keys are the app's;
                 // printable keys type into whatever field ImGui has the caret in.
                 if (app_key_is_special(k, m, panes)) {

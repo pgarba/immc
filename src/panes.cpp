@@ -141,6 +141,11 @@ AppPanes::AppPanes() {
     viewer_open = false;
     viewer_path[0] = '\0';
     viewer_tmp_dir[0] = '\0';
+    viewer_find[0] = '\0';
+    viewer_find_open = false;
+    viewer_find_focus = false;
+    viewer_find_pos = -1;
+    viewer_text_active = false;
     clipboard.archive[0] = '\0';
     pack_open = false;
     pack_name[0] = '\0';
@@ -5278,12 +5283,18 @@ void app_panes_run_pending(AppPanes* app) {
 
 static char viewer_buf[256 * 1024];
 static float viewer_scroll = 0.0f;
+static float viewer_scroll_line = -1.0f;   // line a find landed on, -1 = none pending
+static bool  viewer_scroll_prev = false;   // that line centres the view (Shift+F3)
 static bool  viewer_dirty = false;
 
 // The viewer can be showing a member unpacked into a temporary directory, so
 // closing it has to clean that up. One place so both close paths agree.
 static void close_viewer(AppPanes* app) {
     app->viewer_open = false;
+    app->viewer_find_open = false;
+    app->viewer_find_focus = false;
+    app->viewer_find_pos = -1;
+    app->viewer_text_active = false;
     if (app->viewer_tmp_dir[0]) {
         // Removed here rather than by `rm -rf` through a shell: there is no rm behind
         // Windows' system(), and no quoting to get wrong this way.
@@ -5315,7 +5326,13 @@ static void open_viewer(AppPanes* app, const char* path) {
         }
     }
     viewer_scroll = 0.0f;
+    viewer_scroll_line = -1.0f;
     viewer_dirty = false;
+    app->viewer_find_open = false;
+    app->viewer_find_focus = false;
+    app->viewer_find_pos = -1;
+    app->viewer_find[0] = '\0';
+    app->viewer_text_active = false;
     app->viewer_open = true;
 }
 
@@ -7315,6 +7332,33 @@ static void render_quick_view(AppPanes* app, Pane& pane) {
     ImGui::End();
 }
 
+// Find a match of `needle` in the text starting at `from`, wrapping at the end.
+// Returns the byte offset, or -1 when there is none. Case-insensitive on ASCII.
+static long viewer_find_from(const char* text, const char* needle, long from, bool wrap) {
+    if (!needle[0]) return -1;
+    size_t nlen = strlen(needle);
+    size_t len = strlen(text);
+    if (from < 0 || (size_t)from > len) from = 0;
+    auto eq_at = [&](size_t i) {
+        if (i + nlen > len) return false;
+        for (size_t k = 0; k < nlen; k++) {
+            unsigned char a = (unsigned char)text[i + k];
+            unsigned char b = (unsigned char)needle[k];
+            if (a >= 'A' && a <= 'Z') a += 32;
+            if (b >= 'A' && b <= 'Z') b += 32;
+            if (a != b) return false;
+        }
+        return true;
+    };
+    for (size_t i = from; i + nlen <= len; i++)
+        if (eq_at(i)) return (long)i;
+    if (wrap) {
+        for (size_t i = 0; i < from && i + nlen <= len; i++)
+            if (eq_at(i)) return (long)i;
+    }
+    return -1;
+}
+
 static void render_viewer(AppPanes* app) {
     if (!app->viewer_open) return;
     ImGuiIO& io = ImGui::GetIO();
@@ -7323,10 +7367,72 @@ static void render_viewer(AppPanes* app) {
     bool open = true;
     ImGui::Begin("File viewer", &open, ImGuiWindowFlags_NoCollapse);
     ImGui::TextUnformatted(app->viewer_path);
+
+    // The search bar (Ctrl+F). F3 and Enter find the next match from the start,
+    // Shift+F3 the previous one; the pattern is matched case-insensitively and the
+    // view scrolls to whatever it lands on.
+    if (app->viewer_find_open) {
+        ImGui::PushItemWidth(-80.0f);
+        bool submit = ImGui::InputText("##viewerfind", app->viewer_find, sizeof(app->viewer_find),
+                                       ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::PopItemWidth();
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Next")) submit = true;
+        if (app->viewer_find_focus) {
+            ImGui::SetKeyboardFocusHere();
+            app->viewer_find_focus = false;
+        }
+        if (submit) {
+            // Submit starts the walk over: from the top for Next, and the field's
+            // Enter always means "find" rather than "previous".
+            app->viewer_find_pos = -1;
+            long hit = viewer_find_from(viewer_buf, app->viewer_find, 0, true);
+            if (hit >= 0) {
+                app->viewer_find_pos = hit;
+                // Scroll so the match is on screen: one line per \n before it.
+                long line = 0;
+                for (long i = 0; i < hit; i++) if (viewer_buf[i] == '\n') line++;
+                viewer_scroll_line = (float)line;
+                viewer_scroll_prev = false;
+                viewer_dirty = true;
+            } else {
+                snprintf(app->status_msg, sizeof(app->status_msg), "Not found: %s", app->viewer_find);
+            }
+        }
+    }
+
     ImGui::Separator();
     ImGui::BeginChild("##viewerbody", ImVec2(0, 0));
-    ImGui::TextUnformatted(viewer_buf);
+    // The text is a read-only field so it can be marked with the mouse and copied
+    // with Ctrl+C, exactly like the console's transcript. Wrapped to the width and
+    // tall enough for all of it, so the child around it is what scrolls.
+    {
+        const ImGuiStyle& st = ImGui::GetStyle();
+        const float w = ImGui::GetContentRegionAvail().x;
+        const float text_h = ImGui::CalcTextSize(viewer_buf, viewer_buf + strlen(viewer_buf), false,
+                                                 w - st.FramePadding.x * 2.0f).y;
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0, 0, 0, 0));
+        ImGui::InputTextMultiline("##viewer_text", viewer_buf, sizeof(viewer_buf),
+                                  ImVec2(-1.0f, text_h + st.FramePadding.y * 2.0f +
+                                                ImGui::GetTextLineHeight()),
+                                  ImGuiInputTextFlags_ReadOnly | ImGuiInputTextFlags_WordWrap |
+                                  ImGuiInputTextFlags_NoHorizontalScroll);
+        ImGui::PopStyleColor();
+        app->viewer_text_active = ImGui::IsItemActive();
+        if (ImGui::IsItemHovered()) ImGui::SetMouseCursor(ImGuiMouseCursor_TextInput);
+    }
     qv_font_note(viewer_buf);
+    // A find that landed on a line scrolls it into view. The pixel math needs the
+    // context's line height and window height, so it happens here, once per match,
+    // while the frame is live - app_panes_handle_key runs with no ImGui context.
+    if (viewer_scroll_line >= 0.0f && viewer_dirty) {
+        float lh = ImGui::GetTextLineHeightWithSpacing();
+        viewer_scroll = viewer_scroll_prev
+                        ? viewer_scroll_line * lh
+                        : viewer_scroll_line * lh - ImGui::GetWindowHeight() * 0.4f;
+        if (viewer_scroll < 0) viewer_scroll = 0;
+        viewer_scroll_line = -1.0f;
+    }
     if (viewer_dirty) {
         float maxs = ImGui::GetScrollMaxY();
         if (viewer_scroll > maxs) viewer_scroll = maxs;
@@ -8300,6 +8406,9 @@ static void render_about(AppPanes* app) {
         "Ctrl+A all         Ctrl+I other pane  Shift+arrows range mark\n"
         "Ctrl+F3/F4/F5/F6/F7 sort name / ext / date / size / unsorted\n"
         "Shift+F3 view only the entry under the cursor\n"
+        "In the viewer: Ctrl+F finds text, F3 / Shift+F3 walk the matches (the find\n"
+        "field owns the keyboard while it is open); click into the text to mark it and\n"
+        "Ctrl+C copies - Esc closes the find bar, then the viewer\n"
         "F3 draws a picture as a picture; one this build cannot decode says which kind it is\n"
         "F3 reads an old .nfo's box drawing as CP437 when the bytes look like a drawing\n"
         "F3 shows a PDF's text when pdftotext (poppler-utils) is installed\n"
@@ -11547,8 +11656,80 @@ void app_panes_handle_key(AppPanes* app, SDL_Keycode key, SDL_Keymod mod) {
 
     // ---- full viewer keys ----
     if (app->viewer_open) {
-        if (key == SDLK_ESCAPE || key == SDLK_RETURN || key == SDLK_KP_ENTER ||
-            key == SDLK_Q) { close_viewer(app); return; }
+        if (key == SDLK_ESCAPE) {
+            if (app->viewer_find_open) {
+                app->viewer_find_open = false;
+                app->viewer_find_focus = false;
+                if (ImGui::GetCurrentContext()) ImGui::ClearActiveID();
+                return;
+            }
+            close_viewer(app); return;
+        }
+        // Ctrl+F opens / closes the find bar. When the bar is open its field owns
+        // the keyboard (main.cpp routes it), so this only ever runs over the bare
+        // viewer or the text widget.
+        if (key == SDLK_F && (mod & SDL_KMOD_CTRL)) {
+            app->viewer_find_open = !app->viewer_find_open;
+            app->viewer_find_focus = app->viewer_find_open;
+            if (!app->viewer_find_open) if (ImGui::GetCurrentContext()) ImGui::ClearActiveID();
+            return;
+        }
+        // F3 / Shift+F3 walk the matches. While the bar is open, Enter does the same
+        // (the field's own submit never reaches here - main.cpp routes typed text and
+        // its Enter to ImGui). With the bar closed, F3 keeps repeating the last
+        // search like TC's viewer, while plain Enter still closes it.
+        const bool find_key = key == SDLK_F3 ||
+            (app->viewer_find_open && (key == SDLK_RETURN || key == SDLK_KP_ENTER));
+        if (find_key && app->viewer_find[0]) {
+            bool prev = shift && key == SDLK_F3;
+            long len = (long)strlen(viewer_buf);
+            long patlen = (long)strlen(app->viewer_find);
+            long from;
+            if (!prev && app->viewer_find_pos >= 0) from = app->viewer_find_pos + patlen;
+            else from = prev ? len - 1 : 0;   // start over: top for next, bottom for prev
+            long hit;
+            if (prev && app->viewer_find_pos > 0) {
+                // Stepping back must not find the current match again: search only
+                // the text before it, and wrap to the very end when nothing earlier
+                // matches. The scan is case-folded like viewer_find_from's.
+                size_t nlen = patlen;
+                auto eq_at = [&](size_t k) {
+                    if (k + nlen > len) return false;
+                    for (size_t j = 0; j < nlen; j++) {
+                        unsigned char a = viewer_buf[k+j], b = app->viewer_find[j];
+                        if (a >= 'A' && a <= 'Z') a += 32;
+                        if (b >= 'A' && b <= 'Z') b += 32;
+                        if (a != b) return false;
+                    }
+                    return true;
+                };
+                hit = -1;
+                for (long i = app->viewer_find_pos - 1; i >= 0; i--)
+                    if (eq_at((size_t)i)) { hit = i; break; }
+                if (hit < 0)
+                    for (long i = len - 1; i > app->viewer_find_pos; i--)
+                        if (eq_at((size_t)i)) { hit = i; break; }
+            } else {
+                hit = viewer_find_from(viewer_buf, app->viewer_find, from, true);
+            }
+            if (hit >= 0) {
+                app->viewer_find_pos = hit;
+                long line = 0;
+                for (long i = 0; i < hit; i++) if (viewer_buf[i] == '\n') line++;
+                viewer_scroll_line = (float)line;
+                viewer_scroll_prev = prev;
+                viewer_dirty = true;
+            } else {
+                snprintf(app->status_msg, sizeof(app->status_msg), "Not found: %s", app->viewer_find);
+            }
+            return;
+        }
+        // Enter and Q close the viewer. Enter while the bar is open and empty has
+        // no search to repeat, so it closes too; F3 with a pattern set but the bar
+        // closed repeats that search instead of ever getting here.
+        if (key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_Q) {
+            close_viewer(app); return;
+        }
         if (key == SDLK_PAGEDOWN) { viewer_scroll += 300.0f; viewer_dirty = true; return; }
         if (key == SDLK_PAGEUP)   { viewer_scroll -= 300.0f; viewer_dirty = true; return; }
         if (key == SDLK_DOWN)     { viewer_scroll += 20.0f;  viewer_dirty = true; return; }
@@ -11688,7 +11869,7 @@ void app_panes_handle_key(AppPanes* app, SDL_Keycode key, SDL_Keymod mod) {
         active.filter_exec_only = false;
         active.filter_active = false;
         active.filter_field_active = false;
-        ImGui::ClearActiveID();
+        if (ImGui::GetCurrentContext()) ImGui::ClearActiveID();
         return;
     }
     // Ctrl+F11: executables only. Ctrl+F12: the preset from the config file.
@@ -12178,7 +12359,7 @@ void app_panes_handle_key(AppPanes* app, SDL_Keycode key, SDL_Keymod mod) {
         if (active.filter_field_active) {
             snprintf(active.last_filter, sizeof(active.last_filter), "%s", active.filter);
             active.filter_field_active = false;
-            ImGui::ClearActiveID();
+            if (ImGui::GetCurrentContext()) ImGui::ClearActiveID();
             return;
         }
         // Enter in the console runs the line, not the entry under the cursor.
@@ -12211,7 +12392,7 @@ void app_panes_handle_key(AppPanes* app, SDL_Keycode key, SDL_Keymod mod) {
             active.filter_exec_only = false;
             active.filter_active = false;
             active.filter_field_active = false;
-            ImGui::ClearActiveID();
+            if (ImGui::GetCurrentContext()) ImGui::ClearActiveID();
             return;
         }
         // The console hides and keeps its backlog: that is the whole point of the
@@ -12229,7 +12410,7 @@ void app_panes_handle_key(AppPanes* app, SDL_Keycode key, SDL_Keymod mod) {
             app->console_field_active = false;
             app->console_view_active = false;
             app->console_hist_open = false;
-            ImGui::ClearActiveID();   // the field loses the keyboard with the window
+            if (ImGui::GetCurrentContext()) ImGui::ClearActiveID();   // the field loses the keyboard with the window
             return;
         }
         app->status_msg[0] = '\0';

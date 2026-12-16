@@ -586,6 +586,17 @@ public:
     // Full file viewer (Enter on a plain file)
     bool viewer_open;
     char viewer_path[4096];
+    // Ctrl+F in the viewer: the search field. `viewer_find_focus` is the one-shot
+    // that puts the caret into the field when the bar opens; while it holds the
+    // keyboard, typing belongs to the pattern and F3/Shift+F3/Ctrl+C to the find.
+    char viewer_find[256];
+    bool viewer_find_open;
+    bool viewer_find_focus;
+    // Byte offset the find walks from, so repeated F3 / Shift+F3 move to the next
+    // and previous match instead of re-finding the same one. -1 = not started.
+    long viewer_find_pos;
+    // The text widget owns the selection: Ctrl+C copies it when this is set.
+    bool viewer_text_active = false;
     // Set when the viewer is showing an archive member: the temporary directory
     // it was unpacked into, removed when the viewer closes.
     char viewer_tmp_dir[4096];
