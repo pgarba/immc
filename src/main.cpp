@@ -332,16 +332,19 @@ int main(int argc, char** argv)
                 // still closes the find bar or the viewer, which only the pane
                 // handler knows how to do.
                 if (panes->viewer_open && panes->viewer_text_active) {
-                    if (k == SDLK_ESCAPE) app_panes_handle_key(panes, k, m);
+                    if (k == SDLK_ESCAPE || (k == SDLK_F && (m & SDL_KMOD_CTRL)))
+                        app_panes_handle_key(panes, k, m);
                     else ImGui_ImplSDL3_ProcessEvent(&event);
                     continue;
                 }
 
                 // The viewer's find field holds the keyboard once Ctrl+F opened it:
                 // typing belongs to the pattern, Enter finds the next match, and
-                // Esc closes the bar. Everything else stays with ImGui.
+                // Esc closes the bar. Ctrl+F toggles the bar too - without it the
+                // second press never reaches the handler and the bar cannot be closed.
                 if (panes->viewer_open && panes->viewer_find_focus) {
-                    if (k == SDLK_ESCAPE || k == SDLK_RETURN || k == SDLK_KP_ENTER)
+                    if (k == SDLK_ESCAPE || k == SDLK_RETURN || k == SDLK_KP_ENTER ||
+                        (k == SDLK_F && (m & SDL_KMOD_CTRL)))
                         app_panes_handle_key(panes, k, m);
                     else ImGui_ImplSDL3_ProcessEvent(&event);
                     continue;
