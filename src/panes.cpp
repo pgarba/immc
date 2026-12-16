@@ -7402,7 +7402,7 @@ static void render_viewer(AppPanes* app) {
     }
 
     ImGui::Separator();
-    ImGui::BeginChild("##viewerbody", ImVec2(0, 0));
+    ImGui::BeginChild("##viewerbody", ImVec2(0, 0), true);
     // The text is a read-only field so it can be marked with the mouse and copied
     // with Ctrl+C, exactly like the console's transcript. Wrapped to the width and
     // tall enough for all of it, so the child around it is what scrolls.
