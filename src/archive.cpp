@@ -34,6 +34,7 @@ struct KindSuffix { const char* suffix; ArchKind kind; };
 // Longest first: ".tar.gz" has to win over ".gz".
 static const KindSuffix KINDS[] = {
     { ".tar.gz",  ARCH_TAR_GZ  },
+    { ".gz",      ARCH_GZ      },
     { ".tar.bz2", ARCH_TAR_BZ2 },
     { ".tar.xz",  ARCH_TAR_XZ  },
     { ".tbz2",    ARCH_TAR_BZ2 },
@@ -58,6 +59,7 @@ const char* arch_kind_name(ArchKind k) {
     case ARCH_7Z:      return "7z";
     case ARCH_RAR:     return "rar";
     case ARCH_ISO:     return "iso";
+    case ARCH_GZ:      return "gz";
     default:           return "archive";
     }
 }
@@ -100,7 +102,8 @@ static const char* tool_for(ArchKind k) {
     case ARCH_TAR_XZ:  return nullptr;   // handled per-op: zip/unzip/tar
     case ARCH_7Z:
     case ARCH_RAR:
-    case ARCH_ISO:     return "7z";
+    case ARCH_ISO:
+    case ARCH_GZ:      return "7z";
     default:           return nullptr;
     }
 }
@@ -170,7 +173,8 @@ bool arch_tool_available(ArchKind k) {
     case ARCH_TAR_XZ:  ok = path_has_tool("tar"); break;
     case ARCH_7Z:
     case ARCH_RAR:
-    case ARCH_ISO:     ok = path_has_tool("7z") || path_has_tool("7za"); break;
+    case ARCH_ISO:
+    case ARCH_GZ:      ok = path_has_tool("7z") || path_has_tool("7za"); break;
     default:           ok = false; break;
     }
     cache[k] = ok;
@@ -194,6 +198,7 @@ bool arch_can_extract(ArchKind k) { return arch_tool_available(k); }
 
 const char* arch_kind_suffix(ArchKind k) {
     switch (k) {
+    case ARCH_GZ:      return ".gz";
     case ARCH_ZIP:     return ".zip";
     case ARCH_TAR:     return ".tar";
     case ARCH_TAR_GZ:  return ".tar.gz";
@@ -750,7 +755,8 @@ static bool arch_list_run(const std::vector<std::string>& argv, ArchKind k,
     case ARCH_TAR_XZ: parsed = parse_tar_list(out_text, out); break;
     case ARCH_7Z:
     case ARCH_RAR:
-    case ARCH_ISO: parsed = parse_7z_list(out_text, out); break;
+    case ARCH_ISO:
+    case ARCH_GZ:  parsed = parse_7z_list(out_text, out); break;
     default: break;
     }
     if (!parsed) {
@@ -782,7 +788,8 @@ bool arch_list(const char* archive, std::vector<ArchEntry>* out, std::string* er
     case ARCH_TAR_XZ: argv = { "tar", "-tvf", a }; break;
     case ARCH_7Z:
     case ARCH_RAR:
-    case ARCH_ISO: argv = { "7z", "l", "-slt", a }; break;
+    case ARCH_ISO:
+    case ARCH_GZ:  argv = { "7z", "l", "-slt", a }; break;
     default: *err = "not an archive"; return false;
     }
     return arch_list_run(argv, k, out, err);
@@ -849,7 +856,8 @@ bool arch_extract(const char* archive, const char* dest,
     case ARCH_TAR_XZ: pr.mode = UNIT_ANY; argv = { "tar", "-xvf", a, "-C", d }; break;
     case ARCH_7Z:
     case ARCH_RAR:
-    case ARCH_ISO: pr.mode = UNIT_PERCENT; argv = { "7z", "x", a, "-o" + d, "-y" }; break;
+    case ARCH_ISO:
+    case ARCH_GZ:  pr.mode = UNIT_PERCENT; argv = { "7z", "x", a, "-o" + d, "-y" }; break;
     default: return false;
     }
 
@@ -964,6 +972,7 @@ bool arch_extract_members(const char* archive, const char* dest,
     case ARCH_7Z:
     case ARCH_RAR:
     case ARCH_ISO:
+    case ARCH_GZ:
         pr.mode = UNIT_PERCENT;
         argv = { "7z", "x", a, "-o" + d, "-y", "--" };
         argv.insert(argv.end(), names.begin(), names.end());
@@ -1153,7 +1162,8 @@ bool arch_test(const char* archive, arch_progress_fn cb, void* user, std::string
     case ARCH_TAR_XZ: pr.mode = UNIT_ANY; argv = { "tar", "-tvf", a }; break;
     case ARCH_7Z:
     case ARCH_RAR:
-    case ARCH_ISO: pr.mode = UNIT_PERCENT; argv = { "7z", "t", a, "-y" }; break;
+    case ARCH_ISO:
+    case ARCH_GZ:  pr.mode = UNIT_PERCENT; argv = { "7z", "t", a, "-y" }; break;
     default: return false;
     }
 

@@ -126,7 +126,7 @@ static void test_kind_of(void) {
     CHECK(arch_kind_of("a.rar") == ARCH_RAR);
     CHECK(arch_kind_of("Disc.ISO") == ARCH_ISO);
     CHECK(arch_kind_of("a.txt") == ARCH_NONE);
-    CHECK(arch_kind_of("a.gz") == ARCH_NONE);       // bare gzip is not a listing
+    CHECK(arch_kind_of("a.gz") == ARCH_GZ);
     CHECK(arch_is_archive("a.tgz"));
     CHECK(!arch_is_archive("a.tgz.bak"));
     CHECK(arch_kind_of(nullptr) == ARCH_NONE);

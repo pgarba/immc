@@ -20,6 +20,7 @@ enum ArchKind {
     ARCH_7Z,       // 7z
     ARCH_RAR,      // rar, read-only through 7z's bundled decoder
     ARCH_ISO,      // iso, a disc image: read-only, 7z reads ISO 9660 and UDF
+    ARCH_GZ,       // gz (gzip): a single compressed file, not an archive container
     ARCH_KIND_COUNT
 };
 
